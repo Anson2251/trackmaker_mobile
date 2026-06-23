@@ -19,9 +19,10 @@ final class TrackingStopped extends TrackingEvent {
 }
 
 final class TrackingLocationReceived extends TrackingEvent {
-  const TrackingLocationReceived(this.locationFix);
+  const TrackingLocationReceived({required this.locationFix, required this.route});
 
   final LocationFix locationFix;
+  final TrackRoute route;
 }
 
 final class TrackingFailed extends TrackingEvent {

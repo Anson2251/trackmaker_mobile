@@ -5,7 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:trackmaker_mobile/app/trackmaker_app.dart';
-import 'package:trackmaker_mobile/application/tracking/tracking_controller.dart';
+import 'package:trackmaker_mobile/application/tracking/tracking_providers.dart';
 import 'package:trackmaker_mobile/core/error/app_error.dart';
 import 'package:trackmaker_mobile/core/result/result.dart';
 import 'package:trackmaker_mobile/domain/location/location_fix.dart';
@@ -91,8 +91,12 @@ void main() {
       ),
     );
 
+    // Stub map is rendered when not bootstrapping.
+    // The Trackmaker shell title is no longer displayed.
+    await tester.pump(const Duration(milliseconds: 100));
+
     await tester.pump();
 
-    expect(find.text('TrackMaker Mobile'), findsOneWidget);
+    expect(find.text('TrackerMap (stub)'), findsOneWidget);
   });
 }

@@ -1,28 +1,46 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:maplibre_gl/maplibre_gl.dart';
 
-import '../../application/tracking/tracking_controller.dart';
-import '../../application/tracking/tracking_state.dart';
+import '../../application/tracking/tracking_providers.dart';
 import '../../core/config/map_config.dart';
+import '../../core/stream/cold_stream.dart';
 import '../../domain/tracking/track_point.dart';
-import '../../domain/tracking/track_route.dart';
+import 'map/map_command.dart';
+import 'map/tracker_map_command_factory.dart';
 
 final Provider<Widget> trackerMapWidgetProvider = Provider<Widget>(
-  (final ref) => const TrackerMap(),
+  (final ref) => TrackerMap(commandStream: ref.watch(trackerMapCommandStreamProvider)),
 );
 
+final Provider<ColdStream<MapCommand>> trackerMapCommandStreamProvider =
+    Provider<ColdStream<MapCommand>>((final ref) {
+      const TrackerMapCommandFactory factory = TrackerMapCommandFactory();
+
+      Stream<MapCommand> commands() => factory.build(
+        events: ref.read(trackingEventBusProvider).stream(),
+        locationFixes: ref.read(locationRepositoryProvider).watchLocation(),
+      );
+
+      return commands;
+    });
+
 final class TrackerMap extends ConsumerStatefulWidget {
-  const TrackerMap({super.key});
+  const TrackerMap({required this.commandStream, super.key});
+
+  final ColdStream<MapCommand> commandStream;
 
   @override
   ConsumerState<TrackerMap> createState() => _TrackerMapState();
 }
 
 final class _TrackerMapState extends ConsumerState<TrackerMap> {
-  MapLibreMapController? _controller;
-
   static const LatLng kDefaultCenter = LatLng(51.5072, -0.1276);
+
+  MapLibreMapController? _controller;
+  StreamSubscription<MapCommand>? _commandSubscription;
 
   @override
   Widget build(BuildContext context) => MapLibreMap(
@@ -37,56 +55,80 @@ final class _TrackerMapState extends ConsumerState<TrackerMap> {
   @override
   void didUpdateWidget(covariant TrackerMap oldWidget) {
     super.didUpdateWidget(oldWidget);
-    _updateAnnotations();
+    if (oldWidget.commandStream != widget.commandStream) {
+      unawaited(_bindCommandStream());
+    }
+  }
+
+
+  @override
+  void dispose() {
+    unawaited(_commandSubscription?.cancel());
+    super.dispose();
   }
 
   void _onMapCreated(MapLibreMapController controller) {
     _controller = controller;
-    // Listen for state changes after the map is ready.
-    ref.listenManual(trackingControllerProvider, _onStateChanged);
+    unawaited(_bindCommandStream());
   }
 
-  void _onStateChanged(TrackingState? prev, TrackingState next) {
-    _updateAnnotations();
+  Future<void> _bindCommandStream() async {
+    await _commandSubscription?.cancel();
+    _commandSubscription = widget.commandStream().listen(_runCommand);
   }
 
-  Future<void> _updateAnnotations() async {
-    final MapLibreMapController? c = _controller;
-    if (c == null) return;
-
-    final TrackingState state = ref.read(trackingControllerProvider);
-    final TrackRoute? activeRoute = state.activeRoute;
+  Future<void> _runCommand(MapCommand command) async {
+    final MapLibreMapController? controller = _controller;
+    if (controller == null) {
+      return;
+    }
 
     try {
-      await c.clearLines();
-      await c.clearCircles();
-
-      // Current location marker
-      if (activeRoute != null && activeRoute.points.isNotEmpty) {
-        final TrackPoint last = activeRoute.points.last;
-        await c.addCircle(
-          CircleOptions(
-            geometry: LatLng(last.latitude, last.longitude),
-            circleColor: '#1A73E8',
-            circleRadius: 8.0,
-            circleStrokeWidth: 3.0,
-            circleStrokeColor: '#FFFFFF',
-            circleStrokeOpacity: 1.0,
-          ),
-        );
-      }
-
-      // Route polyline
-      if (activeRoute != null && activeRoute.points.length > 1) {
-        final List<LatLng> geometry = activeRoute.points
-            .map((final TrackPoint p) => LatLng(p.latitude, p.longitude))
-            .toList();
-        await c.addLine(
-          LineOptions(geometry: geometry, lineColor: '#28A745', lineWidth: 4.0),
-        );
+      switch (command) {
+        case ClearRouteOverlays():
+          await controller.clearLines();
+          await controller.clearCircles();
+        case DrawCurrentLocationMarker(:final point):
+          await controller.clearCircles();
+          await controller.addCircle(
+            CircleOptions(
+              geometry: LatLng(point.latitude, point.longitude),
+              circleColor: '#1A73E8',
+              circleRadius: 8.0,
+              circleStrokeWidth: 3.0,
+              circleStrokeColor: '#FFFFFF',
+              circleStrokeOpacity: 1.0,
+            ),
+          );
+        case DrawRoutePolyline(:final points):
+          await controller.addLine(
+            LineOptions(
+              geometry: points
+                  .map((final TrackPoint p) => LatLng(p.latitude, p.longitude))
+                  .toList(),
+              lineColor: '#28A745',
+              lineWidth: 4.0,
+            ),
+          );
+        case FocusOnLocation(:final locationFix):
+          await controller.moveCamera(
+            CameraUpdate.newLatLngZoom(
+              LatLng(locationFix.latitude, locationFix.longitude),
+              14.0,
+            ),
+          );
+        case FollowRoutePoint(:final point):
+          await controller.animateCamera(
+            CameraUpdate.newLatLngZoom(
+              LatLng(point.latitude, point.longitude),
+              14.0,
+            ),
+          );
+        case IgnoreMapCommand():
+          return;
       }
     } catch (_) {
-      // Annotations update is best-effort during MVP.
+      // Map rendering is best-effort during MVP.
     }
   }
 }

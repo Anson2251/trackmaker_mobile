@@ -1,8 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../application/tracking/tracking_controller.dart';
-import '../../application/tracking/tracking_state.dart';
+import '../../application/tracking/tracking_providers.dart';
 import '../tracker/tracker_page.dart';
 
 final class AppShell extends ConsumerStatefulWidget {
@@ -17,18 +18,12 @@ final class _AppShellState extends ConsumerState<AppShell> {
   void initState() {
     super.initState();
     Future<void>.microtask(() {
-      ref.read(trackingControllerProvider.notifier).bootstrap();
+      ref.read(trackingServiceProvider).bootstrap();
     });
   }
 
   @override
-  Widget build(BuildContext context) {
-    final TrackingState state = ref.watch(trackingControllerProvider);
-    return Scaffold(
-      appBar: AppBar(title: const Text('TrackMaker Mobile')),
-      body: state.isBootstrapping
-          ? const Center(child: CircularProgressIndicator())
-          : const TrackerPage(),
-    );
-  }
+  Widget build(BuildContext context) => const Scaffold(
+    body: TrackerPage(),
+  );
 }
